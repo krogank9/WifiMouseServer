@@ -8,6 +8,7 @@
 #include <QCryptographicHash>
 #include <QMessageBox>
 #include <QCloseEvent>
+#include <QSignalBlocker>
 #include "fakeinput.h"
 #include "autostart.h"
 
@@ -213,9 +214,13 @@ void MainWindow::createActions()
 
     // The startup entry itself is the setting, so it's read back rather than saved
     ui->runAtStartupCheck->setChecked(AutoStart::isEnabled());
-    connect(ui->runAtStartupCheck, &QCheckBox::clicked, this, [this](bool checked) {
+    // toggled (not clicked) so keyboard and accessibility tools work too
+    connect(ui->runAtStartupCheck, &QCheckBox::toggled, this, [this](bool checked) {
         if(!AutoStart::setEnabled(checked)) {
-            ui->runAtStartupCheck->setChecked(AutoStart::isEnabled());
+            {
+                QSignalBlocker blocker(ui->runAtStartupCheck);
+                ui->runAtStartupCheck->setChecked(AutoStart::isEnabled());
+            }
             QMessageBox::warning(this, "WifiMouseServer", "Couldn't change the run at startup setting.");
         }
     });
