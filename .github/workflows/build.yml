@@ -1,0 +1,10 @@
+name: Build
+on: [push, workflow_dispatch]
+jobs:
+  probe:
+    runs-on: windows-2022
+    steps:
+      - run: |
+          Get-Command iscc -ErrorAction SilentlyContinue
+          Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          choco --version
