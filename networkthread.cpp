@@ -102,6 +102,8 @@ void specialKeyCombo(QString comboString) {
 
     for(int i=0; i<keyList.length(); i++)
         FakeInput::keyDown(keyList.at(i));
+    // hold briefly so programs that poll the keyboard (games) see the combo
+    FakeInput::platformIndependentSleepMs(15);
     for(int i=keyList.length()-1; i>=0; i--)
         FakeInput::keyUp(keyList.at(i));
 }
