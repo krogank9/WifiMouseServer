@@ -70,7 +70,17 @@ jobs:
           if-no-files-found: error
 
   linux:
-    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-22.04
+          - arch: arm64   # 64-bit Raspberry Pi OS etc.
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
+    # the arm64 build is a bonus and must not block the release
+    continue-on-error: ${{ matrix.arch != 'x86_64' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -90,11 +100,11 @@ jobs:
       - name: Package
         run: |
           mkdir -p dist
-          tar -C build -czf dist/WifiMouseServer-linux-x86_64.tar.gz WifiMouseServer
+          tar -C build -czf dist/WifiMouseServer-linux-${{ matrix.arch }}.tar.gz WifiMouseServer
 
       - uses: actions/upload-artifact@v4
         with:
-          name: WifiMouseServer-linux
+          name: WifiMouseServer-linux-${{ matrix.arch }}
           path: dist/*
           if-no-files-found: error
 
@@ -156,4 +166,4 @@ jobs:
           gh release create latest dist/* \
             --target "$GITHUB_SHA" \
             --title "Latest build" \
-            --notes "Automated build of master at ${GITHUB_SHA::7}. Windows: run the installer, or unzip the portable build and run WifiMouseServer.exe. macOS: the app is unsigned, so the first launch has to be allowed under System Settings > Privacy & Security (Open Anyway)."
+            --notes "Automated build of master at ${GITHUB_SHA::7}. Windows: run the installer, or unzip the portable build and run WifiMouseServer.exe. Linux: needs the Qt 5 runtime (on Debian/Ubuntu: sudo apt install libqt5widgets5 libqt5svg5 libqt5network5 libqt5bluetooth5 libxtst6). macOS: the app is unsigned, so the first launch has to be allowed under System Settings > Privacy & Security (Open Anyway)."

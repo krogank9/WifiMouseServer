@@ -1,8 +1,6 @@
-// Because the SendInput function is only supported in
-// Windows 2000 and later, WINVER needs to be set as
-// follows so that SendInput gets defined when windows.h
-// is included below.
-#define WINVER 0x0500
+// Target Windows Vista and later: needed for PdhAddEnglishCounter.
+#define WINVER 0x0600
+#define _WIN32_WINNT 0x0600
 #include <Windows.h>
 #include <pdh.h>
 #include "tchar.h"
@@ -286,8 +284,10 @@ void initFakeInput() {
 
     PdhOpenQuery(NULL, NULL, &cpuQuery);
     // You can also use L"\\Processor(*)\\% Processor Time" and get individual CPU values with PdhGetFormattedCounterArray()
-    //PdhAddEnglishCounter(cpuQuery, L"\\Processor(_Total)\\% Processor Time", NULL, &cpuTotal); // old, changed for mingw
-    PdhAddCounterW(cpuQuery, L"\\Processor(_Total)\\% Processor Time", NULL, &cpuTotal);
+    // Counter names are translated on non-english Windows, so the english name
+    // has to be added with PdhAddEnglishCounter or cpu usage always reads 0.
+    if(PdhAddEnglishCounterW(cpuQuery, L"\\Processor(_Total)\\% Processor Time", 0, &cpuTotal) != ERROR_SUCCESS)
+        PdhAddCounterW(cpuQuery, L"\\Processor(_Total)\\% Processor Time", 0, &cpuTotal);
     PdhCollectQueryData(cpuQuery);
 
     programsList = getProgramsList();
@@ -516,20 +516,23 @@ void startApplicationByName(QString name) {
 
 QString getCpuUsage() {
     PDH_FMT_COUNTERVALUE counterVal;
+    ZeroMemory(&counterVal, sizeof(counterVal));
     PdhCollectQueryData(cpuQuery);
-    PdhGetFormattedCounterValue(cpuTotal, PDH_FMT_DOUBLE, NULL, &counterVal);
+    if(PdhGetFormattedCounterValue(cpuTotal, PDH_FMT_DOUBLE, NULL, &counterVal) != ERROR_SUCCESS)
+        return "0";
     return QString::number((int)counterVal.doubleValue);
 }
 
-unsigned long lastTotalRamKbs = 8*1000*1000;
+// note: "long" is 32 bit on Windows, too small for byte counts over 4gb
+quint64 lastTotalRamKbs = 8*1000*1000;
 QString getRamUsage() {
     MEMORYSTATUSEX statex;
     ZeroMemory(&statex, sizeof(statex));
     statex.dwLength = sizeof(statex);
     GlobalMemoryStatusEx(&statex);
-    unsigned long total = statex.ullTotalPhys;
-    unsigned long available = statex.ullAvailPhys;
-    unsigned long used = total - available;
+    quint64 total = statex.ullTotalPhys;
+    quint64 available = statex.ullAvailPhys;
+    quint64 used = total - available;
     lastTotalRamKbs = total > 0 ? total/1000 : 8000000;
     return QString::number(used/1000) + " " + QString::number(total/1000);
 }
@@ -560,9 +563,9 @@ QString getProcesses() {
     QStringList toList = perfList.split("\n");
     for(int i=0; i<toList.size(); i++) {
         QStringList info = toList[i].simplified().split(" ");
-        if(info.size() < 2)
+        if(info.size() < 3)
             continue;
-        long pMemoryKbs = info[2].toULong()/1000;
+        quint64 pMemoryKbs = info[2].toULongLong()/1000;
         float pctMem = ((float)pMemoryKbs)/((float)lastTotalRamKbs);
         int pctMemInt = (pctMem*100.0f);
         info[2] = QString::number(pctMemInt);

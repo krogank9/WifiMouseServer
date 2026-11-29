@@ -99,10 +99,11 @@ void MainWindow::setClientIp(QString ip)
 
 void MainWindow::updateServerIp()
 {
-    foreach (const QHostAddress &address, QNetworkInterface::allAddresses()) {
-        if (address.protocol() == QAbstractSocket::IPv4Protocol && address != QHostAddress(QHostAddress::LocalHost))
-            ui->serverIpLabel->setText("Server IP: "+address.toString());
-    }
+    // The server listens on every address; show the one a phone is most
+    // likely to reach (real network adapter before docker/VM/VPN ones).
+    QStringList addresses = HelpIpDialog::localIpv4Addresses();
+    if(!addresses.isEmpty())
+        ui->serverIpLabel->setText("Server IP: "+addresses.first());
 }
 
 void MainWindow::paintEvent(QPaintEvent *event)

@@ -28,14 +28,50 @@ void HelpIpDialog::closeEvent(QCloseEvent *event)
     this->hide();
 }
 
+// Adapters created by docker, virtual machines, VPNs etc. are listed after
+// real network adapters, since the phone can't reach the PC through them.
+static bool isVirtualInterface(const QNetworkInterface &iface)
+{
+    static const char *virtualNames[] = {
+        "docker", "veth", "br-", "virbr", "vmnet", "vbox", "virtualbox",
+        "vmware", "vethernet", "hyper-v", "wsl", "tun", "tap", "zt", "tailscale"
+    };
+    QString name = (iface.name() + " " + iface.humanReadableName()).toLower();
+    for(const char *virtualName : virtualNames)
+        if(name.contains(virtualName))
+            return true;
+    return false;
+}
+
+QStringList HelpIpDialog::localIpv4Addresses()
+{
+    QStringList real, other;
+    foreach (const QNetworkInterface &iface, QNetworkInterface::allInterfaces()) {
+        QNetworkInterface::InterfaceFlags flags = iface.flags();
+        if(!(flags & QNetworkInterface::IsUp) || !(flags & QNetworkInterface::IsRunning)
+           || (flags & QNetworkInterface::IsLoopBack))
+            continue;
+        foreach (const QNetworkAddressEntry &entry, iface.addressEntries()) {
+            QHostAddress address = entry.ip();
+            if(address.protocol() != QAbstractSocket::IPv4Protocol || address.isLoopback())
+                continue;
+            // 169.254.x.x: adapter is up but never got an address
+            bool linkLocal = address.isInSubnet(QHostAddress("169.254.0.0"), 16);
+            if(isVirtualInterface(iface) || linkLocal)
+                other.append(address.toString());
+            else
+                real.append(address.toString());
+        }
+    }
+    return real + other;
+}
+
 void HelpIpDialog::show()
 {
     QDialog::show();
     QString ips = "All iPv4 addresses:<br/><b>";
-    foreach (const QHostAddress &address, QNetworkInterface::allAddresses()) {
-        if (address.protocol() == QAbstractSocket::IPv4Protocol && address != QHostAddress(QHostAddress::LocalHost))
-            ips += address.toString() + "<br/>";
-    }
+    foreach (const QString &address, localIpv4Addresses())
+        ips += address + "<br/>";
     ips += "</b>";
     ui->help_ip_label->setText(ips);
     this->setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
