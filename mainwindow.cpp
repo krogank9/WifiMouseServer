@@ -10,7 +10,7 @@
 #include <QCloseEvent>
 #include "fakeinput.h"
 
-MainWindow::MainWindow(QWidget *parent) :
+MainWindow::MainWindow(bool startMinimized, QWidget *parent) :
     QMainWindow(parent),
     ui(new Ui::MainWindow),
     programIcon(new QIcon(":/images/icon64.png"))
@@ -37,7 +37,9 @@ MainWindow::MainWindow(QWidget *parent) :
     createActions();
     createTrayIcon();
 
-    if(ui->startMinimizedCheck->isChecked() == false)
+    // Without a system tray there'd be no way to get the window back
+    if(!QSystemTrayIcon::isSystemTrayAvailable()
+    || (!startMinimized && !ui->startMinimizedCheck->isChecked()))
         this->show();
 }
 
@@ -215,6 +217,16 @@ void MainWindow::createActions()
     clientIpAction = new QAction("Not connected", this);
 }
 
+void MainWindow::trayIconActivated(QSystemTrayIcon::ActivationReason reason)
+{
+#ifndef Q_OS_MAC // on mac a click already opens the tray menu
+    if(reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick)
+        clickMaximized();
+#else
+    Q_UNUSED(reason);
+#endif
+}
+
 void MainWindow::createTrayIcon()
 {
     trayIcon = new QSystemTrayIcon(this);
@@ -229,4 +241,6 @@ void MainWindow::createTrayIcon()
     trayIconMenu->addAction(maximizeAction);
     trayIconMenu->addAction(quitAction);
     trayIcon->setContextMenu(trayIconMenu);
+
+    connect(trayIcon, &QSystemTrayIcon::activated, this, &MainWindow::trayIconActivated);
 }

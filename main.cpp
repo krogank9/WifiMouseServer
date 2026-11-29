@@ -17,7 +17,8 @@ int main(int argc, char *argv[])
         return 0;
     }
 
-    MainWindow w;
+    // "WifiMouseServer --start-minimized" starts in the tray, ex. for autostart
+    MainWindow w(a.arguments().contains("--start-minimized"));
     NetworkThread networkThread;
     networkThread.mainWindow = &w;
 

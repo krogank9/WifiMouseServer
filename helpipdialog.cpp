@@ -3,6 +3,7 @@
 #include <QCloseEvent>
 #include <QHostAddress>
 #include <QNetworkInterface>
+#include <QUdpSocket>
 
 HelpIpDialog::HelpIpDialog(QWidget *parent) :
     QDialog(parent),
@@ -63,6 +64,18 @@ QStringList HelpIpDialog::localIpv4Addresses()
                 real.append(address.toString());
         }
     }
+
+    // With several real adapters, put the one the OS routes normal outbound
+    // traffic through first. "Connecting" a UDP socket sends no packets, it
+    // only makes the OS pick a local address. (idea from AngleNaris' fork)
+    QUdpSocket routeProbe;
+    routeProbe.connectToHost(QHostAddress("8.8.8.8"), 53);
+    if(routeProbe.waitForConnected(250)) {
+        QString routed = routeProbe.localAddress().toString();
+        if(real.removeAll(routed) > 0)
+            real.prepend(routed);
+    }
+
     return real + other;
 }
 

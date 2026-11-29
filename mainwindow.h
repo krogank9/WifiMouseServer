@@ -19,7 +19,7 @@ class MainWindow : public QMainWindow
     Q_OBJECT
 
 public:
-    explicit MainWindow(QWidget *parent = 0);
+    explicit MainWindow(bool startMinimized = false, QWidget *parent = 0);
     ~MainWindow();
 
     void closeEvent(QCloseEvent *event);
@@ -72,6 +72,7 @@ public Q_SLOTS:
     void setClientIp(QString ip);
 
     void loadSettings();
+    void trayIconActivated(QSystemTrayIcon::ActivationReason reason);
     void saveSettings();
 };
 
