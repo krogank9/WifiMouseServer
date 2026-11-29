@@ -156,4 +156,4 @@ jobs:
           gh release create latest dist/* \
             --target "$GITHUB_SHA" \
             --title "Latest build" \
-            --notes "Automated build of master at ${GITHUB_SHA::7}. Windows: run the installer, or unzip the portable build and run WifiMouseServer.exe. macOS: the app is unsigned, so right-click it and choose Open the first time."
+            --notes "Automated build of master at ${GITHUB_SHA::7}. Windows: run the installer, or unzip the portable build and run WifiMouseServer.exe. macOS: the app is unsigned, so the first launch has to be allowed under System Settings > Privacy & Security (Open Anyway)."
