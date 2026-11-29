@@ -128,8 +128,28 @@ void sendUnicodeEvent(DWORD flags, WORD scan)
     SendInput(1, &ip, sizeof(INPUT));
 }
 
+// Keys that share a scan code with a numpad/other key and are told apart by
+// the "extended" bit. Games reading scan codes (raw input / DirectInput) see
+// e.g. an arrow key as a numpad key unless this flag is set.
+bool isExtendedKey(WORD key)
+{
+    switch(key) {
+    case VK_LEFT: case VK_RIGHT: case VK_UP: case VK_DOWN:
+    case VK_PRIOR: case VK_NEXT: case VK_HOME: case VK_END:
+    case VK_INSERT: case VK_DELETE:
+    case VK_LWIN: case VK_RWIN: case VK_APPS:
+    case VK_RMENU: case VK_RCONTROL:
+        return true;
+    default:
+        return false;
+    }
+}
+
 void sendSpecialKeyEvent(DWORD flags, WORD key)
 {
+    if(isExtendedKey(key))
+        flags |= KEYEVENTF_EXTENDEDKEY;
+
     INPUT ip;
     ZeroMemory(&ip, sizeof(ip));
     ip.type = INPUT_KEYBOARD;
@@ -140,6 +160,59 @@ void sendSpecialKeyEvent(DWORD flags, WORD key)
 
     ip.ki.dwExtraInfo = 0;
     SendInput(1, &ip, sizeof(INPUT));
+}
+
+// Many games poll the keyboard once per frame, or ignore the synthetic
+// "unicode packet" events entirely. So keys are held for a moment instead of
+// being pressed and released in the same instant, and characters are typed as
+// real key presses whenever the active keyboard layout has a key for them.
+static const int KEY_HOLD_MS = 12; // time a tapped key stays down
+static const int KEY_GAP_MS = 4;   // pause between consecutive key events
+
+bool isKeyHeld(int vk)
+{
+    return (GetAsyncKeyState(vk) & 0x8000) != 0;
+}
+
+// Keyboard layout of the window that will receive the input.
+HKL foregroundKeyboardLayout()
+{
+    HWND fg = GetForegroundWindow();
+    DWORD threadId = fg ? GetWindowThreadProcessId(fg, NULL) : 0;
+    HKL layout = GetKeyboardLayout(threadId);
+    return layout ? layout : GetKeyboardLayout(0);
+}
+
+// Find the physical key (plus Shift state) that produces this character.
+// Returns false if it has to be sent as a unicode packet instead.
+bool charToKey(QChar c, WORD &vk, bool &shift)
+{
+    SHORT res = VkKeyScanExW(c.unicode(), foregroundKeyboardLayout());
+    BYTE key = LOBYTE(res), mods = HIBYTE(res);
+    // only plain or Shift+key. AltGr etc. combos are left to the unicode path
+    if(!(key == 0xFF && mods == 0xFF) && (mods & ~1) == 0) {
+        vk = key;
+        shift = (mods & 1) != 0;
+        return true;
+    }
+
+    // Character isn't on the active layout (ex. latin letter while a russian
+    // layout is active). A unicode packet types it fine, but can't be part of
+    // a shortcut like ctrl+c, so use the US key position when a modifier is held.
+    if(isKeyHeld(VK_CONTROL) || isKeyHeld(VK_MENU) || isKeyHeld(VK_LWIN) || isKeyHeld(VK_RWIN)) {
+        QString s(c);
+        if(virtualKeyList.contains(s)) {
+            vk = virtualKeyList.value(s);
+            shift = false;
+            return true;
+        }
+        if(virtualKeyList.contains(s.toLower())) {
+            vk = virtualKeyList.value(s.toLower());
+            shift = true;
+            return true;
+        }
+    }
+    return false;
 }
 
 void sendMouseEvent(DWORD flags, LONG dx, LONG dy, DWORD mouseData)
@@ -161,8 +234,9 @@ void sendMouseEventAbsolute(DWORD flags, LONG x, LONG y, DWORD mouseData)
     ZeroMemory(&input, sizeof(input));
     input.type = INPUT_MOUSE;
     input.mi.mouseData = mouseData;
-    input.mi.dx = x * (65536 / GetSystemMetrics(SM_CXSCREEN));
-    input.mi.dy = y * (65536 / GetSystemMetrics(SM_CYSCREEN));
+    int screenW = GetSystemMetrics(SM_CXSCREEN), screenH = GetSystemMetrics(SM_CYSCREEN);
+    input.mi.dx = MulDiv(x, 65535, screenW > 1 ? screenW - 1 : 1);
+    input.mi.dy = MulDiv(y, 65535, screenH > 1 ? screenH - 1 : 1);
     input.mi.dwFlags = MOUSEEVENTF_ABSOLUTE | flags;
 
     SendInput(1, &input, sizeof(input));
@@ -206,20 +280,28 @@ void freeFakeInput() {
 
 void typeUnicodeChar(ushort c)
 {
-    if(virtualKeyList.contains(QString(c))) {
-        keyDown(QString(c)); // This allows for key combos. ctrl+a ctrl+l
-        keyUp(QString(c)); // else it doesn't get registered when you use unicode scan key. need VK_ key
-    }
-    else if(virtualKeyList.contains(QString(c).toLower())) {
-        keyDown("Shift");
-        keyDown(QString(c).toLower()); // allows to use shiftkey on mobile keyboard for combos
-        keyUp(QString(c).toLower()); // ex. ctrl + N(capital) will open incognito in chrome
-        keyUp("Shift");
+    WORD vk;
+    bool shift;
+    if(charToKey(QChar(c), vk, shift)) {
+        // Real key press: works in games & allows key combos (ctrl+a, ctrl+shift+n)
+        bool pressShift = shift && !isKeyHeld(VK_SHIFT);
+        if(pressShift) {
+            sendSpecialKeyEvent(0, VK_SHIFT);
+            Sleep(KEY_GAP_MS);
+        }
+        sendSpecialKeyEvent(0, vk);
+        Sleep(KEY_HOLD_MS);
+        sendSpecialKeyEvent(KEYEVENTF_KEYUP, vk);
+        if(pressShift) {
+            Sleep(KEY_GAP_MS);
+            sendSpecialKeyEvent(KEYEVENTF_KEYUP, VK_SHIFT);
+        }
     }
     else {
         sendUnicodeEvent(KEYEVENTF_UNICODE, c);
         sendUnicodeEvent(KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, c);
     }
+    Sleep(KEY_GAP_MS);
 }
 
 void typeChar(QChar c) {
@@ -243,7 +325,9 @@ void typeString(QString string) {
 
 void keyTap(QString key) {
     keyDown(key);
+    Sleep(KEY_HOLD_MS);
     keyUp(key);
+    Sleep(KEY_GAP_MS);
 }
 
 void keyDown(QString key) {
@@ -253,15 +337,22 @@ void keyDown(QString key) {
         lastKeyStillDown = true;
     lastKeyTime = QDateTime::currentMSecsSinceEpoch();
 
-    if(virtualKeyList.contains(key))
-        sendSpecialKeyEvent(0, virtualKeyList.value(key));
-    else if(virtualKeyList.contains(key.toLower())) {
-        keyDown("Shift");
-        sendSpecialKeyEvent(0, virtualKeyList.value(key.toLower()));
-        keyUp("Shift");
+    if(key.length() == 1) {
+        WORD vk;
+        bool shift;
+        if(charToKey(key.at(0), vk, shift)) {
+            bool pressShift = shift && !isKeyHeld(VK_SHIFT);
+            if(pressShift)
+                sendSpecialKeyEvent(0, VK_SHIFT);
+            sendSpecialKeyEvent(0, vk);
+            if(pressShift)
+                sendSpecialKeyEvent(KEYEVENTF_KEYUP, VK_SHIFT);
+        }
+        else
+            sendUnicodeEvent(KEYEVENTF_UNICODE, key.at(0).unicode());
     }
-    else if(key.length() == 1)
-        sendUnicodeEvent(KEYEVENTF_UNICODE, key.at(0).unicode());
+    else if(virtualKeyList.contains(key))
+        sendSpecialKeyEvent(0, virtualKeyList.value(key));
 }
 
 void changeBrightness(int change) {
@@ -284,16 +375,20 @@ void changeBrightness(int change) {
 
 void keyUp(QString key) {
     lastKeyStillDown = false;
-    if(virtualKeyList.contains(key))
-        sendSpecialKeyEvent(KEYEVENTF_KEYUP, virtualKeyList.value(key));
-    else if(virtualKeyList.contains(key.toLower()))
-        sendSpecialKeyEvent(KEYEVENTF_KEYUP, virtualKeyList.value(key.toLower()));
-    else if(key == "BrightnessUp")
+    if(key == "BrightnessUp")
         changeBrightness(10);
     else if(key == "BrightnessDown")
         changeBrightness(-10);
-    else if(key.length() > 0)
-        sendUnicodeEvent(KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, key.at(0).unicode());
+    else if(key.length() == 1) {
+        WORD vk;
+        bool shift;
+        if(charToKey(key.at(0), vk, shift))
+            sendSpecialKeyEvent(KEYEVENTF_KEYUP, vk);
+        else
+            sendUnicodeEvent(KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, key.at(0).unicode());
+    }
+    else if(virtualKeyList.contains(key))
+        sendSpecialKeyEvent(KEYEVENTF_KEYUP, virtualKeyList.value(key));
 }
 
 void mouseSetPos(int x, int y) {
