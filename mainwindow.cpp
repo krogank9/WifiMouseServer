@@ -56,16 +56,21 @@ void MainWindow::closeEvent(QCloseEvent *event)
 
 void MainWindow::loadSettings()
 {
-    QSettings settings("WifiMouse", QSettings::NativeFormat);
-    serverPassword = settings.value("pass","").toByteArray();
+    // Stored per-user under organization "WifiMouse", application "WifiMouseServer"
+    QSettings settings("WifiMouse", "WifiMouseServer");
+    // Older versions passed "WifiMouse" as a file/registry path, which isn't
+    // writable on Windows (settings were never saved). Read it as a fallback.
+    QSettings oldSettings("WifiMouse", QSettings::NativeFormat);
+    serverPassword = settings.value("pass", oldSettings.value("pass","")).toByteArray();
     if(serverPassword.length() != 16)
         serverPassword = EncryptUtils::makeHash16("");
-    ui->startMinimizedCheck->setChecked( settings.value("startMinimized", false).toBool() );
+    ui->startMinimizedCheck->setChecked(
+        settings.value("startMinimized", oldSettings.value("startMinimized", false)).toBool() );
 }
 
 void MainWindow::saveSettings()
 {
-    QSettings settings("WifiMouse", QSettings::NativeFormat);
+    QSettings settings("WifiMouse", "WifiMouseServer");
     settings.setValue("pass", serverPassword);
     settings.setValue("startMinimized", ui->startMinimizedCheck->isChecked());
 }

@@ -98,10 +98,45 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  # Qt 5.15 only ships Intel binaries for macOS, so build on an Intel runner
+  # (runs on Apple Silicon through Rosetta). Not allowed to block the release.
+  macos:
+    runs-on: macos-15-intel
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '5.15.2'
+          cache: true
+
+      - name: Build
+        run: |
+          mkdir build && cd build
+          qmake ../WifiMouseServer.pro CONFIG+=release
+          make -j"$(sysctl -n hw.ncpu)"
+
+      - name: Package
+        run: |
+          cd build
+          # tray-only app: keep it out of the dock
+          /usr/libexec/PlistBuddy -c "Add :LSUIElement bool true" WifiMouseServer.app/Contents/Info.plist
+          macdeployqt WifiMouseServer.app -dmg
+          mkdir -p ../dist
+          mv WifiMouseServer.dmg ../dist/WifiMouseServer-macos-intel.dmg
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WifiMouseServer-macos
+          path: dist/*
+          if-no-files-found: error
+
   # Every push to master replaces the "latest" release with fresh builds.
   release:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-    needs: [windows, linux]
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.windows.result == 'success' && needs.linux.result == 'success' }}
+    needs: [windows, linux, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -121,4 +156,4 @@ jobs:
           gh release create latest dist/* \
             --target "$GITHUB_SHA" \
             --title "Latest build" \
-            --notes "Automated build of master at ${GITHUB_SHA::7}. Windows: run the installer, or unzip the portable build and run WifiMouseServer.exe."
+            --notes "Automated build of master at ${GITHUB_SHA::7}. Windows: run the installer, or unzip the portable build and run WifiMouseServer.exe. macOS: the app is unsigned, so right-click it and choose Open the first time."

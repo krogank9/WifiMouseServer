@@ -3,6 +3,10 @@ WifiMouseServer: Desktop companion app for WifiMouse on Android.
 See the website for more info
 https://wifimouse.github.io
 
+Downloads: prebuilt Windows (installer / portable zip) and Linux builds of the
+latest master are at https://github.com/krogank9/WifiMouseServer/releases/latest
+They are built automatically by GitHub Actions (.github/workflows/build.yml).
+
 Compile: qmake && make
 
 Dependencies
