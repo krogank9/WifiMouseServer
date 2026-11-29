@@ -169,6 +169,26 @@ void sendSpecialKeyEvent(DWORD flags, WORD key)
 static const int KEY_HOLD_MS = 12; // time a tapped key stays down
 static const int KEY_GAP_MS = 4;   // pause between consecutive key events
 
+// The phone pings every 500ms and drops the connection if a reply takes
+// longer than 1.5s, and typing happens on the same thread that answers pings.
+// So only spend a limited amount of time per second on key delays; past that
+// (long pasted text, many backspaces) keys are sent back to back.
+static const int KEY_DELAY_BUDGET_MS = 600;
+void keyDelay(int ms)
+{
+    static qint64 windowStart = 0;
+    static int sleptInWindow = 0;
+    qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if(now - windowStart > 1000) {
+        windowStart = now;
+        sleptInWindow = 0;
+    }
+    if(sleptInWindow + ms > KEY_DELAY_BUDGET_MS)
+        return;
+    Sleep(ms);
+    sleptInWindow += ms;
+}
+
 bool isKeyHeld(int vk)
 {
     return (GetAsyncKeyState(vk) & 0x8000) != 0;
@@ -287,13 +307,13 @@ void typeUnicodeChar(ushort c)
         bool pressShift = shift && !isKeyHeld(VK_SHIFT);
         if(pressShift) {
             sendSpecialKeyEvent(0, VK_SHIFT);
-            Sleep(KEY_GAP_MS);
+            keyDelay(KEY_GAP_MS);
         }
         sendSpecialKeyEvent(0, vk);
-        Sleep(KEY_HOLD_MS);
+        keyDelay(KEY_HOLD_MS);
         sendSpecialKeyEvent(KEYEVENTF_KEYUP, vk);
         if(pressShift) {
-            Sleep(KEY_GAP_MS);
+            keyDelay(KEY_GAP_MS);
             sendSpecialKeyEvent(KEYEVENTF_KEYUP, VK_SHIFT);
         }
     }
@@ -301,7 +321,7 @@ void typeUnicodeChar(ushort c)
         sendUnicodeEvent(KEYEVENTF_UNICODE, c);
         sendUnicodeEvent(KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, c);
     }
-    Sleep(KEY_GAP_MS);
+    keyDelay(KEY_GAP_MS);
 }
 
 void typeChar(QChar c) {
@@ -325,9 +345,9 @@ void typeString(QString string) {
 
 void keyTap(QString key) {
     keyDown(key);
-    Sleep(KEY_HOLD_MS);
+    keyDelay(KEY_HOLD_MS);
     keyUp(key);
-    Sleep(KEY_GAP_MS);
+    keyDelay(KEY_GAP_MS);
 }
 
 void keyDown(QString key) {
