@@ -1,0 +1,159 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      # MSVC build of Qt is required for Bluetooth support on Windows.
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '5.15.2'
+          arch: win64_msvc2019_64
+          cache: true
+
+      - name: Set up MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Build
+        shell: cmd
+        run: |
+          mkdir build
+          cd build
+          qmake ..\WifiMouseServer.pro CONFIG+=release || exit /b 1
+          nmake || exit /b 1
+
+      - name: Collect Qt runtime
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force deploy | Out-Null
+          Copy-Item build\release\WifiMouseServer.exe deploy\
+          Copy-Item win_icon.ico deploy\
+          windeployqt --release --no-translations --no-compiler-runtime deploy\WifiMouseServer.exe
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # Ship the VC++ runtime next to the exe so no separate redist install is needed.
+          $crt = Get-ChildItem "$env:VCToolsRedistDir\x64" -Directory -Filter 'Microsoft.VC*.CRT' | Select-Object -First 1
+          Copy-Item "$($crt.FullName)\*.dll" deploy\
+          Get-ChildItem deploy -Recurse | Select-Object FullName, Length
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          & $iscc wm_release.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Zip portable build
+        shell: pwsh
+        run: Compress-Archive -Path deploy\* -DestinationPath dist\WifiMouseServer-windows-portable.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WifiMouseServer-windows
+          path: dist/*
+          if-no-files-found: error
+
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential qtbase5-dev qt5-qmake qtconnectivity5-dev libqt5svg5-dev \
+            libgl1-mesa-dev libxtst-dev libx11-dev
+
+      - name: Build
+        run: |
+          mkdir build && cd build
+          qmake ../WifiMouseServer.pro CONFIG+=release
+          make -j"$(nproc)"
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          tar -C build -czf dist/WifiMouseServer-linux-x86_64.tar.gz WifiMouseServer
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WifiMouseServer-linux
+          path: dist/*
+          if-no-files-found: error
+
+  # Qt 5.15 only ships Intel binaries for macOS, so build on an Intel runner
+  # (runs on Apple Silicon through Rosetta). Not allowed to block the release.
+  macos:
+    runs-on: macos-15-intel
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '5.15.2'
+          cache: true
+
+      - name: Build
+        run: |
+          mkdir build && cd build
+          qmake ../WifiMouseServer.pro CONFIG+=release
+          make -j"$(sysctl -n hw.ncpu)"
+
+      - name: Package
+        run: |
+          cd build
+          # tray-only app: keep it out of the dock
+          /usr/libexec/PlistBuddy -c "Add :LSUIElement bool true" WifiMouseServer.app/Contents/Info.plist
+          macdeployqt WifiMouseServer.app -dmg
+          mkdir -p ../dist
+          mv WifiMouseServer.dmg ../dist/WifiMouseServer-macos-intel.dmg
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WifiMouseServer-macos
+          path: dist/*
+          if-no-files-found: error
+
+  # Every push to master replaces the "latest" release with fresh builds.
+  release:
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.windows.result == 'success' && needs.linux.result == 'success' }}
+    needs: [windows, linux, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish rolling release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          ls -l dist
+          gh release delete latest --cleanup-tag --yes || true
+          gh release create latest dist/* \
+            --target "$GITHUB_SHA" \
+            --title "Latest build" \
+            --notes "Automated build of master at ${GITHUB_SHA::7}. Windows: run the installer, or unzip the portable build and run WifiMouseServer.exe. macOS: the app is unsigned, so right-click it and choose Open the first time."
