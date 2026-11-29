@@ -48,7 +48,8 @@ SOURCES += main.cpp\
     aes.c \
     fileutils.cpp \
     abstractedsocket.cpp \
-    helpipdialog.cpp
+    helpipdialog.cpp \
+    autostart.cpp
 
 HEADERS  += mainwindow.h \
     fixedsvgwidget.h \
@@ -62,7 +63,8 @@ HEADERS  += mainwindow.h \
     aes.h \
     fileutils.h \
     abstractedsocket.h \
-    helpipdialog.h
+    helpipdialog.h \
+    autostart.h
 
 FORMS    += mainwindow.ui \
     setpassworddialog.ui \

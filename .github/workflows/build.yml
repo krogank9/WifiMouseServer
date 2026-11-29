@@ -56,7 +56,7 @@ jobs:
           if (-not (Test-Path $iscc)) {
             choco install innosetup -y --no-progress
           }
-          & $iscc wm_release.iss
+          & $iscc "/DMyAppVersion=2.${{ github.run_number }}" wm_release.iss
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Zip portable build

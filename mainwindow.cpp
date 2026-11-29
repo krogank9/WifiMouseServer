@@ -9,6 +9,7 @@
 #include <QMessageBox>
 #include <QCloseEvent>
 #include "fakeinput.h"
+#include "autostart.h"
 
 MainWindow::MainWindow(bool startMinimized, QWidget *parent) :
     QMainWindow(parent),
@@ -209,6 +210,15 @@ void MainWindow::createActions()
     connect(ui->passwordButton, SIGNAL(released()), this, SLOT(clickSetPassword()));
 
     connect(ui->startMinimizedCheck, SIGNAL(released()), this, SLOT(saveSettings()));
+
+    // The startup entry itself is the setting, so it's read back rather than saved
+    ui->runAtStartupCheck->setChecked(AutoStart::isEnabled());
+    connect(ui->runAtStartupCheck, &QCheckBox::clicked, this, [this](bool checked) {
+        if(!AutoStart::setEnabled(checked)) {
+            ui->runAtStartupCheck->setChecked(AutoStart::isEnabled());
+            QMessageBox::warning(this, "WifiMouseServer", "Couldn't change the run at startup setting.");
+        }
+    });
 
     connect(ui->helpButton, SIGNAL(released()), this, SLOT(clickIpHelper()));
 
