@@ -133,9 +133,19 @@ jobs:
           cd build
           # tray-only app: keep it out of the dock
           /usr/libexec/PlistBuddy -c "Add :LSUIElement bool true" WifiMouseServer.app/Contents/Info.plist
-          macdeployqt WifiMouseServer.app -dmg
+          macdeployqt WifiMouseServer.app
           mkdir -p ../dist
-          mv WifiMouseServer.dmg ../dist/WifiMouseServer-macos-intel.dmg
+          # hdiutil fails now and then on hosted runners ("Resource busy"), so retry
+          for attempt in 1 2 3 4 5; do
+            rm -f ../dist/WifiMouseServer-macos-intel.dmg
+            if hdiutil create -volname WifiMouseServer -srcfolder WifiMouseServer.app \
+                 -ov -format UDZO ../dist/WifiMouseServer-macos-intel.dmg; then
+              break
+            fi
+            echo "hdiutil failed (attempt $attempt), retrying..."
+            sleep 10
+          done
+          test -s ../dist/WifiMouseServer-macos-intel.dmg
 
       - uses: actions/upload-artifact@v4
         with:
